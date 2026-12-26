@@ -1,10 +1,11 @@
 [package]
 name = "lau-approximation-theory"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-approximation-theory"
 description = "Approximation theory: polynomial/spline interpolation, least squares, Chebyshev polynomials, Padé approximants, Remez algorithm, and error analysis for agent behavior modeling"
+exclude = ["AGENT.md", "memory/", ".github/"]
 
 [dependencies]
 nalgebra = "0.33"

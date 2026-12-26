@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::least_squares::PolynomialFit;
 use crate::spline::{CubicSpline, SplineBoundary};
+use crate::ApproxError;
 
 /// A model of agent behavior using approximation techniques.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,42 +19,42 @@ pub struct AgentBehaviorModel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApproximationMethod {
     /// Polynomial fit of given degree.
-    Polynomial {
-        fit: PolynomialFit,
-    },
+    Polynomial { fit: PolynomialFit },
     /// Cubic spline interpolation.
-    Spline {
-        spline: CubicSpline,
-    },
+    Spline { spline: CubicSpline },
     /// Piecewise linear interpolation.
-    PiecewiseLinear {
-        xs: Vec<f64>,
-        ys: Vec<f64>,
-    },
+    PiecewiseLinear { xs: Vec<f64>, ys: Vec<f64> },
     /// Moving average smoothing.
-    MovingAverage {
-        window: usize,
-        data: Vec<f64>,
-    },
+    MovingAverage { window: usize, data: Vec<f64> },
 }
 
 impl AgentBehaviorModel {
     /// Create a polynomial model for agent behavior.
-    pub fn polynomial(agent_id: &str, times: &[f64], values: &[f64], degree: usize) -> Self {
-        let fit = PolynomialFit::fit(times, values, degree);
-        AgentBehaviorModel {
+    pub fn polynomial(
+        agent_id: &str,
+        times: &[f64],
+        values: &[f64],
+        degree: usize,
+    ) -> Result<Self, ApproxError> {
+        let fit = PolynomialFit::fit(times, values, degree)?;
+        Ok(AgentBehaviorModel {
             agent_id: agent_id.to_string(),
             method: ApproximationMethod::Polynomial { fit },
-        }
+        })
     }
 
     /// Create a cubic spline model for agent behavior.
-    pub fn spline(agent_id: &str, times: &[f64], values: &[f64], boundary: &SplineBoundary) -> Self {
-        let spline = CubicSpline::new(times, values, boundary);
-        AgentBehaviorModel {
+    pub fn spline(
+        agent_id: &str,
+        times: &[f64],
+        values: &[f64],
+        boundary: &SplineBoundary,
+    ) -> Result<Self, ApproxError> {
+        let spline = CubicSpline::new(times, values, boundary)?;
+        Ok(AgentBehaviorModel {
             agent_id: agent_id.to_string(),
             method: ApproximationMethod::Spline { spline },
-        }
+        })
     }
 
     /// Create a piecewise linear model.
@@ -85,8 +86,11 @@ impl AgentBehaviorModel {
             ApproximationMethod::Polynomial { fit } => fit.eval(t),
             ApproximationMethod::Spline { spline } => spline.eval(t),
             ApproximationMethod::PiecewiseLinear { xs, ys } => {
-                if xs.is_empty() {
-                    return 0.0;
+                if crate::check_pairs(xs, ys).is_err()
+                    || xs.windows(2).any(|w| w[0] >= w[1])
+                    || t.is_nan()
+                {
+                    return f64::NAN;
                 }
                 if t <= xs[0] {
                     return ys[0];
@@ -105,17 +109,20 @@ impl AgentBehaviorModel {
             }
             ApproximationMethod::MovingAverage { data, .. } => {
                 // Return the smoothed value at the nearest index
+                if t.is_nan() {
+                    return f64::NAN;
+                }
                 let idx = (t.round() as usize).min(data.len().saturating_sub(1));
-                data.get(idx).copied().unwrap_or(0.0)
+                data.get(idx).copied().unwrap_or(f64::NAN)
             }
         }
     }
 
     /// Compute prediction error (MAE) on test data.
     pub fn mean_absolute_error(&self, times: &[f64], actual: &[f64]) -> f64 {
-        let n = times.len().min(actual.len());
-        if n == 0 {
-            return 0.0;
+        let n = times.len();
+        if n == 0 || n != actual.len() {
+            return f64::NAN;
         }
         let total_error: f64 = (0..n)
             .map(|i| (actual[i] - self.predict(times[i])).abs())
@@ -125,9 +132,9 @@ impl AgentBehaviorModel {
 
     /// Compute RMSE on test data.
     pub fn rmse(&self, times: &[f64], actual: &[f64]) -> f64 {
-        let n = times.len().min(actual.len());
-        if n == 0 {
-            return 0.0;
+        let n = times.len();
+        if n == 0 || n != actual.len() {
+            return f64::NAN;
         }
         let total_sq: f64 = (0..n)
             .map(|i| (actual[i] - self.predict(times[i])).powi(2))
@@ -142,18 +149,21 @@ impl AgentBehaviorModel {
         let n = data.len();
         let mut result = vec![0.0; n];
         let half = window / 2;
-        for i in 0..n {
+        for (i, slot) in result.iter_mut().enumerate() {
             let lo = i.saturating_sub(half);
-            let hi = (i + half + 1).min(n);
-            let count = hi - lo;
-            result[i] = data[lo..hi].iter().sum::<f64>() / count as f64;
+            let hi = i.saturating_add(half).saturating_add(1).min(n);
+            *slot = data[lo..hi].iter().sum::<f64>() / (hi - lo) as f64;
         }
         result
     }
 }
 
 /// Compare multiple agent models and return their MAEs.
-pub fn compare_models(models: &[AgentBehaviorModel], times: &[f64], actual: &[f64]) -> Vec<(String, f64)> {
+pub fn compare_models(
+    models: &[AgentBehaviorModel],
+    times: &[f64],
+    actual: &[f64],
+) -> Vec<(String, f64)> {
     models
         .iter()
         .map(|m| (m.agent_id.clone(), m.mean_absolute_error(times, actual)))
@@ -172,7 +182,7 @@ mod tests {
     fn test_polynomial_agent() {
         let times = vec![0.0, 1.0, 2.0, 3.0, 4.0];
         let values: Vec<f64> = times.iter().map(|t| 2.0 * t + 1.0).collect();
-        let model = AgentBehaviorModel::polynomial("agent1", &times, &values, 1);
+        let model = AgentBehaviorModel::polynomial("agent1", &times, &values, 1).unwrap();
         assert!(approx_eq(model.predict(2.5), 6.0, 1e-8));
         assert!(approx_eq(model.predict(0.0), 1.0, 1e-8));
     }
@@ -181,7 +191,8 @@ mod tests {
     fn test_spline_agent() {
         let times = vec![0.0, 1.0, 2.0, 3.0];
         let values = vec![0.0, 1.0, 4.0, 9.0]; // x^2
-        let model = AgentBehaviorModel::spline("agent2", &times, &values, &SplineBoundary::Natural);
+        let model = AgentBehaviorModel::spline("agent2", &times, &values, &SplineBoundary::Natural)
+            .unwrap();
         // Should pass through knots
         for i in 0..times.len() {
             assert!(approx_eq(model.predict(times[i]), values[i], 1e-8));
@@ -210,7 +221,7 @@ mod tests {
     fn test_mae() {
         let times = vec![0.0, 1.0, 2.0];
         let values = vec![0.0, 2.0, 4.0];
-        let model = AgentBehaviorModel::polynomial("test", &times, &values, 1);
+        let model = AgentBehaviorModel::polynomial("test", &times, &values, 1).unwrap();
         let mae = model.mean_absolute_error(&times, &values);
         assert!(mae < 0.01, "MAE should be near 0 for exact fit: {mae}");
     }
@@ -219,7 +230,7 @@ mod tests {
     fn test_rmse() {
         let times = vec![0.0, 1.0, 2.0, 3.0];
         let values: Vec<f64> = times.iter().map(|t| t * t).collect();
-        let model = AgentBehaviorModel::polynomial("test", &times, &values, 2);
+        let model = AgentBehaviorModel::polynomial("test", &times, &values, 2).unwrap();
         let rmse = model.rmse(&times, &values);
         assert!(rmse < 0.01, "RMSE should be near 0: {rmse}");
     }
@@ -229,13 +240,16 @@ mod tests {
         let times = vec![0.0, 1.0, 2.0, 3.0];
         let actual = vec![0.0, 1.0, 4.0, 9.0];
 
-        let m1 = AgentBehaviorModel::polynomial("poly", &times, &actual, 1);
-        let m2 = AgentBehaviorModel::polynomial("quad", &times, &actual, 2);
+        let m1 = AgentBehaviorModel::polynomial("poly", &times, &actual, 1).unwrap();
+        let m2 = AgentBehaviorModel::polynomial("quad", &times, &actual, 2).unwrap();
 
         let results = compare_models(&[m1, m2], &times, &actual);
         assert_eq!(results.len(), 2);
         // Quadratic should be better (lower MAE) than linear for x^2
-        assert!(results[1].1 < results[0].1, "quad MAE should be < linear MAE");
+        assert!(
+            results[1].1 < results[0].1,
+            "quad MAE should be < linear MAE"
+        );
     }
 
     #[test]

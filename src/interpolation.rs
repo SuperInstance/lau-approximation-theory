@@ -1,5 +1,6 @@
 //! Polynomial interpolation: Lagrange and Newton divided differences.
 
+use crate::{check_pairs, distinct, ApproxError};
 use serde::{Deserialize, Serialize};
 
 /// Lagrange interpolation at point `x` given data points `(xs[i], ys[i])`.
@@ -7,27 +8,22 @@ use serde::{Deserialize, Serialize};
 /// Returns `P(x)` where `P` is the unique degree-≤(n-1) polynomial passing
 /// through all data points.
 pub fn lagrange(xs: &[f64], ys: &[f64], x: f64) -> f64 {
-    assert_eq!(xs.len(), ys.len(), "xs and ys must have same length");
-    assert!(!xs.is_empty(), "need at least one data point");
-    let n = xs.len();
+    if check_pairs(xs, ys).is_err() || !distinct(xs) {
+        return f64::NAN;
+    }
     let mut result = 0.0;
-    for i in 0..n {
+    for (i, (&xi, &yi)) in xs.iter().zip(ys).enumerate() {
         let mut basis = 1.0;
-        for j in 0..n {
+        for (j, &xj) in xs.iter().enumerate() {
             if j != i {
-                let denom = xs[i] - xs[j];
-                if denom.abs() < 1e-15 {
-                    continue;
-                }
-                basis *= (x - xs[j]) / denom;
+                basis *= (x - xj) / (xi - xj);
             }
         }
-        result += ys[i] * basis;
+        result += yi * basis;
     }
     result
 }
 
-/// Lagrange interpolation returning values at many query points.
 pub fn lagrange_batch(xs: &[f64], ys: &[f64], query: &[f64]) -> Vec<f64> {
     query.iter().map(|&x| lagrange(xs, ys, x)).collect()
 }
@@ -42,65 +38,63 @@ pub struct NewtonTable {
 }
 
 impl NewtonTable {
-    /// Build the Newton divided-difference table from data points.
-    pub fn build(xs: &[f64], ys: &[f64]) -> Self {
-        assert_eq!(xs.len(), ys.len());
-        let n = xs.len();
-        let mut dd = vec![vec![0.0; n]; n];
-        for i in 0..n {
-            dd[i][0] = ys[i];
+    /// The xs must be distinct.
+    pub fn build(xs: &[f64], ys: &[f64]) -> Result<Self, ApproxError> {
+        check_pairs(xs, ys)?;
+        if !distinct(xs) {
+            return Err(ApproxError::Singular);
         }
-        for j in 1..n {
-            for i in 0..(n - j) {
-                let denom = xs[i + j] - xs[i];
-                dd[i][j] = if denom.abs() < 1e-15 {
-                    0.0
-                } else {
-                    (dd[i + 1][j - 1] - dd[i][j - 1]) / denom
-                };
+        // Divided differences, overwriting one column.
+        let mut coeffs = ys.to_vec();
+        for j in 1..xs.len() {
+            for i in (j..xs.len()).rev() {
+                coeffs[i] = (coeffs[i] - coeffs[i - 1]) / (xs[i] - xs[i - j]);
             }
         }
-        let coeffs: Vec<f64> = (0..n).map(|j| dd[0][j]).collect();
-        NewtonTable {
+        if coeffs.iter().any(|c| !c.is_finite()) {
+            return Err(ApproxError::Singular);
+        }
+        Ok(NewtonTable {
             xs: xs.to_vec(),
             coeffs,
-        }
+        })
     }
 
-    /// Evaluate the Newton interpolating polynomial at `x`.
     pub fn eval(&self, x: f64) -> f64 {
-        let n = self.xs.len();
-        if n == 0 {
-            return 0.0;
+        if self.xs.is_empty() || self.xs.len() != self.coeffs.len() {
+            return f64::NAN;
         }
-        let mut result = self.coeffs[0];
-        let mut product = 1.0;
-        for i in 1..n {
-            product *= x - self.xs[i - 1];
-            result += self.coeffs[i] * product;
+        let mut result = 0.0;
+        for (c, xi) in self.coeffs.iter().zip(&self.xs).rev() {
+            result = c + (x - xi) * result;
         }
         result
     }
 
-    /// Add a new data point (incremental Newton).
-    pub fn add_point(&mut self, x: f64, y: f64) {
-        let n = self.xs.len();
-        // Recompute: add the point and rebuild
-        let mut xs = self.xs.clone();
-        let mut ys: Vec<f64> = (0..n).map(|i| {
-            // Recover ys from the table: y_i = lagrange eval at x_i
-            // Simpler: just store ys alongside. For now, rebuild.
-            self.eval(self.xs[i])
-        }).collect();
-        xs.push(x);
-        ys.push(y);
-        *self = Self::build(&xs, &ys);
+    /// Add one point, keeping the table as it was if it cannot be added.
+    pub fn add_point(&mut self, x: f64, y: f64) -> Result<(), ApproxError> {
+        check_pairs(&[x], &[y])?;
+        if self.xs.contains(&x) {
+            return Err(ApproxError::Singular);
+        }
+        let weight: f64 = self.xs.iter().map(|xi| x - xi).product();
+        let coeff = (y - if self.xs.is_empty() {
+            0.0
+        } else {
+            self.eval(x)
+        }) / weight;
+        if !coeff.is_finite() {
+            return Err(ApproxError::Singular);
+        }
+        self.xs.push(x);
+        self.coeffs.push(coeff);
+        Ok(())
     }
 }
 
 /// Convenience: Newton interpolation at a single point.
 pub fn newton(xs: &[f64], ys: &[f64], x: f64) -> f64 {
-    NewtonTable::build(xs, ys).eval(x)
+    NewtonTable::build(xs, ys).map_or(f64::NAN, |t| t.eval(x))
 }
 
 #[cfg(test)]
@@ -165,7 +159,7 @@ mod tests {
     fn test_newton_table_eval() {
         let xs = vec![0.0, 1.0, 2.0, 3.0];
         let ys = vec![1.0, 2.0, 5.0, 10.0]; // f(x) = x^2 + 1
-        let table = NewtonTable::build(&xs, &ys);
+        let table = NewtonTable::build(&xs, &ys).unwrap();
         assert!(approx_eq(table.eval(1.5), 3.25, 1e-10));
         assert!(approx_eq(table.eval(4.0), 17.0, 1e-10));
     }

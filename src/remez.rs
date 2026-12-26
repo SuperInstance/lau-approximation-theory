@@ -1,190 +1,124 @@
 //! Remez algorithm (exchange algorithm) for minimax polynomial approximation.
 
-use crate::chebyshev::chebyshev_nodes;
+use crate::ApproxError;
 
-/// Run a basic Remez exchange algorithm to find the minimax polynomial of given degree
-/// approximating `f` on [a, b].
+/// Minimax polynomial of the given degree (at most 40) on `[a, b]`, by the
+/// Remez exchange on a fine grid. Returns coefficients of `1, x, x^2, ...` and
+/// the largest error of that polynomial over the grid.
 ///
-/// Returns the polynomial coefficients [c0, c1, ..., c_degree] (in increasing degree order)
-/// and the estimated maximum error.
-///
-/// This is a simplified implementation suitable for moderate degrees and smooth functions.
-pub fn remez<F>(f: F, degree: usize, a: f64, b: f64, max_iter: usize) -> (Vec<f64>, f64)
+/// `Err(NotConverged)` when the error could not be levelled, which happens for
+/// high degrees or intervals far from zero. `f` must be continuous; that cannot be
+/// checked from samples.
+pub fn remez<F>(
+    f: F,
+    degree: usize,
+    a: f64,
+    b: f64,
+    max_iter: usize,
+) -> Result<(Vec<f64>, f64), ApproxError>
 where
     F: Fn(f64) -> f64,
 {
-    let n = degree + 1; // number of polynomial coefficients
-    let n2 = n + 1;     // number of reference points
-
-    // Initialize reference points using Chebyshev nodes mapped to [a, b]
-    let mut ref_points: Vec<f64> = chebyshev_nodes(n2)
-        .into_iter()
-        .map(|t| (a + b) / 2.0 + (b - a) / 2.0 * t)
+    if degree > 40 || !(a.is_finite() && b.is_finite() && a < b) || !(b - a).is_finite() {
+        return Err(ApproxError::BadInput("need degree <= 40 and finite a < b"));
+    }
+    let count = degree + 2;
+    let (mid, half) = (a / 2.0 + b / 2.0, b / 2.0 - a / 2.0);
+    // Grid on [-1, 1], denser towards the ends, including both of them.
+    let size = 400 * count;
+    let grid: Vec<f64> = (0..=size)
+        .map(|k| -(k as f64 * std::f64::consts::PI / size as f64).cos())
         .collect();
-    ref_points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let values: Vec<f64> = grid.iter().map(|t| f(mid + half * t)).collect();
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(ApproxError::BadInput("f must be finite on [a, b]"));
+    }
+    let scale = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    // Interior points are nudged off centre: a symmetric start on an odd or even
+    // function levels to zero error and cannot be exchanged.
+    let mut reference: Vec<usize> = (0..count)
+        .map(|i| i * size / (count - 1))
+        .map(|k| if k > 0 && k < size { k + 57 } else { k })
+        .collect();
 
-    let mut best_coeffs = vec![0.0; n];
-    let mut best_error = 0.0;
-
-    for _ in 0..max_iter {
-        // Solve the linearized Remez system:
-        // For each reference point x_j: sum_i c_i * x_j^i + (-1)^j * h = f(x_j)
-        // Unknowns: [c_0, c_1, ..., c_n-1, h]
-        let mut mat = vec![0.0; n2 * n2];
-        let mut rhs = vec![0.0; n2];
-
-        for j in 0..n2 {
-            let x = ref_points[j];
-            let mut xp = 1.0;
-            for i in 0..n {
-                mat[j * n2 + i] = xp;
-                xp *= x;
+    for _ in 0..max_iter.min(1000) {
+        // p(t_j) + (-1)^j h = f(t_j)
+        let mut matrix = Vec::with_capacity(count * count);
+        for (j, &k) in reference.iter().enumerate() {
+            let mut power = 1.0;
+            for _ in 0..=degree {
+                matrix.push(power);
+                power *= grid[k];
             }
-            // Last column: alternating sign
-            mat[j * n2 + n] = if j % 2 == 0 { 1.0 } else { -1.0 };
-            rhs[j] = f(x);
+            matrix.push(if j % 2 == 0 { 1.0 } else { -1.0 });
         }
+        let rhs: Vec<f64> = reference.iter().map(|&k| values[k]).collect();
+        let solution = gauss_solve(&matrix, &rhs, count).ok_or(ApproxError::Singular)?;
+        let level = solution[degree + 1].abs();
+        let coeffs = to_x(&solution[..=degree], mid, half);
 
-        // Solve using simple Gaussian elimination (small system)
-        let solution = gauss_solve(&mat, &rhs, n2);
-
-        if solution.is_none() {
-            break;
-        }
-        let sol = solution.unwrap();
-        let coeffs = sol[..n].to_vec();
-        let h = sol[n];
-
-        // Find the points where |f(x) - p(x)| is maximized on a dense grid
-        let grid_size = 200;
-        let mut max_err = 0.0_f64;
-        let mut new_refs = Vec::new();
-
-        // Find extrema of the error function
-        let mut errors: Vec<(f64, f64)> = (0..=grid_size)
-            .map(|k| {
-                let x = a + (b - a) * k as f64 / grid_size as f64;
-                let mut poly_val = 0.0;
-                let mut xp = 1.0;
-                for &c in &coeffs {
-                    poly_val += c * xp;
-                    xp *= x;
-                }
-                let err = f(x) - poly_val;
-                (x, err)
+        // Errors of the polynomial that would be returned.
+        let errors: Vec<f64> = grid
+            .iter()
+            .zip(&values)
+            .map(|(t, v)| {
+                let x = mid + half * t;
+                v - coeffs.iter().rev().fold(0.0, |acc, c| acc * x + c)
             })
             .collect();
-
-        // Find local extrema
-        let mut extrema: Vec<(f64, f64)> = Vec::new();
-        for i in 1..errors.len() - 1 {
-            let (x0, e0) = errors[i - 1];
-            let (x1, e1) = errors[i];
-            let (x2, e2) = errors[i + 1];
-            if (e1 >= e0 && e1 >= e2) || (e1 <= e0 && e1 <= e2) {
-                extrema.push((x1, e1));
-            }
+        let worst = errors.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+        if !worst.is_finite() {
+            return Err(ApproxError::NotConverged);
+        }
+        if worst - level <= 1e-6 * level + 1e-12 * scale {
+            return Ok((coeffs, worst));
         }
 
-        max_err = errors.iter().map(|(_, e)| e.abs()).fold(0.0_f64, f64::max);
-
-        // Select n+1 alternating extrema
-        if extrema.len() >= n2 {
-            // Pick extrema with alternating signs, starting from the one with largest absolute error
-            let max_idx = extrema
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.1.abs().partial_cmp(&b.1.abs()).unwrap())
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-
-            new_refs.push(extrema[max_idx].0);
-            let mut last_sign = extrema[max_idx].1.signum();
-
-            // Go forward from max_idx
-            let mut forward: Vec<(f64, f64)> = extrema[max_idx + 1..].to_vec();
-            let mut backward: Vec<(f64, f64)> = extrema[..max_idx].to_vec();
-            backward.reverse();
-
-            // Merge both directions, picking alternating signs
-            let mut all_remaining: Vec<(f64, f64)> = Vec::new();
-            let mut fi = 0;
-            let mut bi = 0;
-            loop {
-                let f_dist = if fi < forward.len() {
-                    Some((forward[fi].0 - new_refs.last().unwrap()).abs())
-                } else {
-                    None
-                };
-                let b_dist = if bi < backward.len() {
-                    Some((backward[bi].0 - new_refs.last().unwrap()).abs())
-                } else {
-                    None
-                };
-
-                match (f_dist, b_dist) {
-                    (Some(fd), Some(bd)) => {
-                        if fd < bd {
-                            all_remaining.push(forward[fi]);
-                            fi += 1;
-                        } else {
-                            all_remaining.push(backward[bi]);
-                            bi += 1;
-                        }
+        // The largest error in each run of one sign.
+        let mut peaks: Vec<usize> = Vec::new();
+        for (k, e) in errors.iter().enumerate() {
+            match peaks.last_mut() {
+                Some(last) if (errors[*last] >= 0.0) == (*e >= 0.0) => {
+                    if e.abs() > errors[*last].abs() {
+                        *last = k;
                     }
-                    (Some(_), None) => {
-                        all_remaining.push(forward[fi]);
-                        fi += 1;
-                    }
-                    (None, Some(_)) => {
-                        all_remaining.push(backward[bi]);
-                        bi += 1;
-                    }
-                    (None, None) => break,
                 }
-            }
-
-            // Actually, simpler approach: just pick extrema with alternating signs
-            let mut refs_sorted: Vec<(f64, f64)> = extrema.clone();
-            refs_sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-
-            new_refs.clear();
-            let start_sign = refs_sorted[0].1.signum();
-            let mut want_sign = start_sign;
-            for &(x, e) in &refs_sorted {
-                if new_refs.is_empty() || e.signum() == want_sign {
-                    new_refs.push(x);
-                    want_sign = -want_sign;
-                }
-                if new_refs.len() == n2 {
-                    break;
-                }
-            }
-
-            if new_refs.len() < n2 {
-                // Fallback: take evenly spaced extrema
-                new_refs = extrema
-                    .iter()
-                    .step_by((extrema.len() / n2).max(1))
-                    .take(n2)
-                    .map(|(x, _)| *x)
-                    .collect();
+                _ => peaks.push(k),
             }
         }
-
-        if new_refs.len() != n2 {
-            best_coeffs = coeffs;
-            best_error = h.abs();
+        if peaks.len() < count {
+            return Err(ApproxError::NotConverged);
+        }
+        // Keep the alternating window that holds the largest errors.
+        while peaks.len() > count {
+            let first = errors[peaks[0]].abs();
+            let last = errors[peaks[peaks.len() - 1]].abs();
+            if first < last {
+                peaks.remove(0);
+            } else {
+                peaks.pop();
+            }
+        }
+        if peaks == reference {
             break;
         }
-
-        new_refs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        ref_points = new_refs;
-        best_coeffs = coeffs;
-        best_error = max_err;
+        reference = peaks;
     }
+    Err(ApproxError::NotConverged)
+}
 
-    (best_coeffs, best_error)
+/// Rewrite a polynomial in `t = (x - mid) / half` as a polynomial in `x`.
+fn to_x(c: &[f64], mid: f64, half: f64) -> Vec<f64> {
+    let mut out = vec![0.0; c.len()];
+    for (i, &ci) in c.iter().enumerate().rev() {
+        // out = out * (x - mid) / half + ci
+        for k in (0..c.len() - i).rev() {
+            let shifted = if k > 0 { out[k - 1] } else { 0.0 };
+            out[k] = (shifted - mid * out[k]) / half;
+        }
+        out[0] += ci;
+    }
+    out
 }
 
 fn gauss_solve(mat: &[f64], rhs: &[f64], n: usize) -> Option<Vec<f64>> {
@@ -257,7 +191,7 @@ mod tests {
     #[test]
     fn test_remez_constant() {
         // Approximating a constant with degree 0
-        let (coeffs, err) = remez(|_| 3.0, 0, -1.0, 1.0, 20);
+        let (coeffs, err) = remez(|_| 3.0, 0, -1.0, 1.0, 20).unwrap();
         assert!(approx_eq(coeffs[0], 3.0, 1e-6), "coeff={}", coeffs[0]);
         assert!(err < 1e-6, "error={err}");
     }
@@ -265,7 +199,7 @@ mod tests {
     #[test]
     fn test_remez_linear() {
         // Approximating 2x+1 with degree 1
-        let (coeffs, _err) = remez(|x| 2.0 * x + 1.0, 1, -1.0, 1.0, 20);
+        let (coeffs, _err) = remez(|x| 2.0 * x + 1.0, 1, -1.0, 1.0, 20).unwrap();
         assert!(approx_eq(coeffs[0], 1.0, 1e-4), "c0={}", coeffs[0]);
         assert!(approx_eq(coeffs[1], 2.0, 1e-4), "c1={}", coeffs[1]);
     }
@@ -274,7 +208,7 @@ mod tests {
     fn test_remez_quadratic_approx() {
         // Approximate x^2 with degree 1 on [0, 1]
         // Best linear approximation to x^2 on [0,1] is x - 1/8, max error = 1/8
-        let (coeffs, err) = remez(|x| x * x, 1, 0.0, 1.0, 30);
+        let (coeffs, err) = remez(|x| x * x, 1, 0.0, 1.0, 30).unwrap();
         assert!(err < 0.15, "error too large: {err}");
         // Check it's a reasonable approximation
         for x in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -286,7 +220,7 @@ mod tests {
     #[test]
     fn test_remez_sin() {
         // Approximate sin(x) with degree 3 on [-1, 1]
-        let (coeffs, err) = remez(|x| x.sin(), 3, -1.0, 1.0, 30);
+        let (coeffs, err) = remez(|x| x.sin(), 3, -1.0, 1.0, 30).unwrap();
         assert!(err < 0.01, "error too large: {err}");
         // Check approximation quality
         for x in [-1.0_f64, -0.5, 0.0, 0.5, 1.0] {

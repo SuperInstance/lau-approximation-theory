@@ -1,5 +1,7 @@
+#![allow(clippy::needless_range_loop, clippy::manual_memcpy)]
 //! Cubic spline interpolation with natural and clamped boundary conditions.
 
+use crate::{check_pairs, ApproxError};
 use serde::{Deserialize, Serialize};
 
 /// Boundary condition for cubic spline.
@@ -26,10 +28,27 @@ pub struct CubicSpline {
 
 impl CubicSpline {
     /// Build a cubic spline from data points and boundary conditions.
-    pub fn new(xs: &[f64], ys: &[f64], boundary: &SplineBoundary) -> Self {
-        assert_eq!(xs.len(), ys.len());
+    pub fn new(xs: &[f64], ys: &[f64], boundary: &SplineBoundary) -> Result<Self, ApproxError> {
+        check_pairs(xs, ys)?;
+        if xs.len() < 2 || xs.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(ApproxError::BadInput("need two or more increasing xs"));
+        }
+        if let SplineBoundary::Clamped { fpa, fpb } = boundary {
+            if !fpa.is_finite() || !fpb.is_finite() {
+                return Err(ApproxError::BadInput("end slopes must be finite"));
+            }
+        }
+        let spline = Self::solve(xs, ys, boundary);
+        let parts = [&spline.a, &spline.b, &spline.c, &spline.d];
+        if parts.iter().any(|p| p.iter().any(|v| !v.is_finite())) {
+            return Err(ApproxError::Singular);
+        }
+        Ok(spline)
+    }
+
+    #[allow(clippy::needless_return)]
+    fn solve(xs: &[f64], ys: &[f64], boundary: &SplineBoundary) -> Self {
         let n = xs.len() - 1; // number of intervals
-        assert!(n >= 1, "need at least 2 points for spline");
 
         let mut h = vec![0.0; n];
         for i in 0..n {
@@ -40,7 +59,6 @@ impl CubicSpline {
         // Natural: c[0] = 0, c[n] = 0
         // Clamped: 2*h[0]*c[0] + h[0]*c[1] = 3*((y[1]-y[0])/h[0] - fpa), etc.
         let mut alpha = vec![0.0; n + 1];
-        let mut rhs = vec![0.0; n + 1];
 
         for i in 1..n {
             alpha[i] = 3.0 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1]);
@@ -51,17 +69,6 @@ impl CubicSpline {
                 // c[0] = 0, c[n] = 0
                 // Solve for c[1..n]
                 if n >= 2 {
-                    let mut l = vec![0.0; n + 1];
-                    let mut mu = vec![0.0; n + 1];
-                    let mut z = vec![0.0; n + 1];
-                    let mut c = vec![0.0; n + 1];
-
-                    l[1] = 2.0 * h[0] + 2.0 * h[1]; // Actually use standard formulation
-                    // Standard natural spline tridiagonal:
-                    // For i=1..n-1: h[i-1]*c[i-1] + 2*(h[i-1]+h[i])*c[i] + h[i]*c[i+1] = alpha[i]
-                    // With c[0]=0, c[n]=0
-                    // Simplified: just solve the inner system
-
                     let m = n - 1; // size of inner system
                     if m > 0 {
                         let mut diag = vec![0.0; m];
@@ -103,7 +110,7 @@ impl CubicSpline {
                 }
                 // Fallback for n=1 (linear)
                 let c = vec![0.0; n + 1];
-                return Self::build_from_c(xs, ys, &h, &c, n);
+                Self::build_from_c(xs, ys, &h, &c, n)
             }
             SplineBoundary::Clamped { fpa, fpb } => {
                 alpha[0] = 3.0 * ((ys[1] - ys[0]) / h[0] - fpa);
@@ -144,19 +151,12 @@ impl CubicSpline {
                     c[i] = (b_vec[i] - upper[i] * c[i + 1]) / diag[i];
                 }
 
-                return Self::build_from_c(xs, ys, &h, &c, n);
+                Self::build_from_c(xs, ys, &h, &c, n)
             }
         }
     }
 
-    fn build_from_c(
-        xs: &[f64],
-        ys: &[f64],
-        h: &[f64],
-        c: &[f64],
-        n: usize,
-    ) -> Self {
-        let mut a = vec![0.0; n];
+    fn build_from_c(xs: &[f64], ys: &[f64], h: &[f64], c: &[f64], n: usize) -> Self {
         let mut b = vec![0.0; n];
         let mut d = vec![0.0; n];
         let mut a_y = vec![0.0; n];
@@ -178,6 +178,9 @@ impl CubicSpline {
 
     /// Evaluate the spline at point `x`.
     pub fn eval(&self, x: f64) -> f64 {
+        if !self.is_whole() {
+            return f64::NAN;
+        }
         let n = self.xs.len() - 1;
         if n == 0 {
             return self.a[0];
@@ -206,12 +209,24 @@ impl CubicSpline {
     }
 
     /// Evaluate at multiple points.
+    /// The public fields still describe a spline (they can be edited or loaded).
+    fn is_whole(&self) -> bool {
+        let n = self.xs.len().saturating_sub(1);
+        n > 0
+            && [&self.a, &self.b, &self.c, &self.d]
+                .iter()
+                .all(|v| v.len() == n)
+    }
+
     pub fn eval_batch(&self, points: &[f64]) -> Vec<f64> {
         points.iter().map(|&x| self.eval(x)).collect()
     }
 
     /// Evaluate first derivative at point `x`.
     pub fn eval_deriv(&self, x: f64) -> f64 {
+        if !self.is_whole() {
+            return f64::NAN;
+        }
         let n = self.xs.len() - 1;
         let i = if x <= self.xs[0] {
             0
@@ -248,7 +263,7 @@ mod tests {
         // Linear data: spline should be exact
         let xs = vec![0.0, 1.0, 2.0];
         let ys = vec![0.0, 1.0, 2.0];
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         assert!(approx_eq(s.eval(0.5), 0.5, 1e-10));
         assert!(approx_eq(s.eval(1.5), 1.5, 1e-10));
     }
@@ -257,7 +272,7 @@ mod tests {
     fn test_natural_spline_quadratic() {
         let xs = vec![0.0, 1.0, 2.0, 3.0];
         let ys: Vec<f64> = xs.iter().map(|x| x * x).collect();
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         // Natural spline won't perfectly reproduce x^2 (S''=0 at boundaries vs S''=2 for x^2)
         // but should be close at interior points
         assert!(approx_eq(s.eval(1.0), 1.0, 1e-10));
@@ -266,7 +281,8 @@ mod tests {
         let v15 = s.eval(1.5);
         assert!(approx_eq(v15, 2.25, 0.5), "at 1.5: {v15}");
         // Clamped should be exact
-        let sc = CubicSpline::new(&xs, &ys, &SplineBoundary::Clamped { fpa: 0.0, fpb: 6.0 });
+        let sc =
+            CubicSpline::new(&xs, &ys, &SplineBoundary::Clamped { fpa: 0.0, fpb: 6.0 }).unwrap();
         for x in [0.5, 1.0, 1.5, 2.0, 2.5] {
             let expected = x * x;
             let got = sc.eval(x);
@@ -279,7 +295,9 @@ mod tests {
 
     #[test]
     fn test_clamped_spline_sin() {
-        let xs: Vec<f64> = (0..=10).map(|i| i as f64 * std::f64::consts::PI / 10.0).collect();
+        let xs: Vec<f64> = (0..=10)
+            .map(|i| i as f64 * std::f64::consts::PI / 10.0)
+            .collect();
         let ys: Vec<f64> = xs.iter().map(|x| x.sin()).collect();
         let s = CubicSpline::new(
             &xs,
@@ -288,7 +306,8 @@ mod tests {
                 fpa: 1.0,
                 fpb: (xs[10]).cos(),
             },
-        );
+        )
+        .unwrap();
         // Check midpoints are close to sin
         for i in 0..10 {
             let mid = (xs[i] + xs[i + 1]) / 2.0;
@@ -305,7 +324,7 @@ mod tests {
     fn test_spline_passes_through_knots() {
         let xs = vec![0.0, 1.0, 2.0, 3.0, 4.0];
         let ys = vec![0.0, 1.0, 0.0, 1.0, 0.0];
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         for i in 0..xs.len() {
             assert!(approx_eq(s.eval(xs[i]), ys[i], 1e-10), "knot {i}");
         }
@@ -316,7 +335,7 @@ mod tests {
         // Natural spline on sin should be C2 — check derivative continuity
         let xs: Vec<f64> = (0..=8).map(|i| i as f64 * 0.5).collect();
         let ys: Vec<f64> = xs.iter().map(|x| x.sin()).collect();
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         // Check derivative is continuous at interior knots
         for i in 1..xs.len() - 1 {
             let eps = 1e-8;
@@ -325,7 +344,9 @@ mod tests {
             assert!(
                 approx_eq(left, right, 1e-4),
                 "deriv discontinuity at x={}: left={}, right={}",
-                xs[i], left, right
+                xs[i],
+                left,
+                right
             );
         }
     }
@@ -334,7 +355,7 @@ mod tests {
     fn test_spline_batch_eval() {
         let xs = vec![0.0, 1.0, 2.0];
         let ys = vec![0.0, 1.0, 4.0];
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         let vals = s.eval_batch(&[0.0, 0.5, 1.0, 1.5, 2.0]);
         assert!(approx_eq(vals[0], 0.0, 1e-10));
         assert!(approx_eq(vals[2], 1.0, 1e-10));
@@ -345,7 +366,7 @@ mod tests {
     fn test_spline_extrapolation() {
         let xs = vec![0.0, 1.0, 2.0];
         let ys = vec![0.0, 2.0, 4.0];
-        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural);
+        let s = CubicSpline::new(&xs, &ys, &SplineBoundary::Natural).unwrap();
         // For linear data, extrapolation should be linear
         assert!(approx_eq(s.eval(-1.0), -2.0, 1e-10));
         assert!(approx_eq(s.eval(3.0), 6.0, 1e-10));
