@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- `lebesgue_constant_chebyshev` covers all of `[-1, 1]`. It stopped at the outermost nodes and was too small for two or more (two nodes: 1 instead of 1.414).
+- `remez` searches between grid points, so a cusp such as `sqrt(|x - p|)` no longer gives a polynomial that is not minimax with an error reported too low.
+- `linear_least_squares` no longer gives a wrong slope for very large or very small xs.
+
 ## 0.2.0
 
 Breaking: constructors, `remez`, Padé, Fourier and spline fitting return `Result<_, ApproxError>`; evaluation functions give NaN when there is no answer.
