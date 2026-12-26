@@ -57,10 +57,10 @@ impl CubicSpline {
                     let mut c = vec![0.0; n + 1];
 
                     l[1] = 2.0 * h[0] + 2.0 * h[1]; // Actually use standard formulation
-                    // Standard natural spline tridiagonal:
-                    // For i=1..n-1: h[i-1]*c[i-1] + 2*(h[i-1]+h[i])*c[i] + h[i]*c[i+1] = alpha[i]
-                    // With c[0]=0, c[n]=0
-                    // Simplified: just solve the inner system
+                                                    // Standard natural spline tridiagonal:
+                                                    // For i=1..n-1: h[i-1]*c[i-1] + 2*(h[i-1]+h[i])*c[i] + h[i]*c[i+1] = alpha[i]
+                                                    // With c[0]=0, c[n]=0
+                                                    // Simplified: just solve the inner system
 
                     let m = n - 1; // size of inner system
                     if m > 0 {
@@ -149,13 +149,7 @@ impl CubicSpline {
         }
     }
 
-    fn build_from_c(
-        xs: &[f64],
-        ys: &[f64],
-        h: &[f64],
-        c: &[f64],
-        n: usize,
-    ) -> Self {
+    fn build_from_c(xs: &[f64], ys: &[f64], h: &[f64], c: &[f64], n: usize) -> Self {
         let mut a = vec![0.0; n];
         let mut b = vec![0.0; n];
         let mut d = vec![0.0; n];
@@ -279,7 +273,9 @@ mod tests {
 
     #[test]
     fn test_clamped_spline_sin() {
-        let xs: Vec<f64> = (0..=10).map(|i| i as f64 * std::f64::consts::PI / 10.0).collect();
+        let xs: Vec<f64> = (0..=10)
+            .map(|i| i as f64 * std::f64::consts::PI / 10.0)
+            .collect();
         let ys: Vec<f64> = xs.iter().map(|x| x.sin()).collect();
         let s = CubicSpline::new(
             &xs,
@@ -325,7 +321,9 @@ mod tests {
             assert!(
                 approx_eq(left, right, 1e-4),
                 "deriv discontinuity at x={}: left={}, right={}",
-                xs[i], left, right
+                xs[i],
+                left,
+                right
             );
         }
     }

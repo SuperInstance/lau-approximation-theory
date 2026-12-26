@@ -98,12 +98,7 @@ mod tests {
     #[test]
     fn test_fourier_cosine() {
         // f(t) = cos(t), period = 2π
-        let approx = fourier_truncate(
-            |t| t.cos(),
-            2.0 * std::f64::consts::PI,
-            3,
-            200,
-        );
+        let approx = fourier_truncate(|t| t.cos(), 2.0 * std::f64::consts::PI, 3, 200);
         for t in [0.0_f64, 0.5, 1.0, 2.0, 4.0] {
             let expected = t.cos();
             let got = approx.eval(t);
@@ -116,12 +111,7 @@ mod tests {
 
     #[test]
     fn test_fourier_sine() {
-        let approx = fourier_truncate(
-            |t| t.sin(),
-            2.0 * std::f64::consts::PI,
-            3,
-            200,
-        );
+        let approx = fourier_truncate(|t| t.sin(), 2.0 * std::f64::consts::PI, 3, 200);
         for t in [0.0_f64, 0.5, 1.0, 2.0, 4.0] {
             let expected = t.sin();
             let got = approx.eval(t);
@@ -135,15 +125,18 @@ mod tests {
     #[test]
     fn test_fourier_square_wave() {
         // Square wave: f(t) = 1 for t in [0, π), -1 for t in [π, 2π)
-        let sq = |t: f64| if (t % (2.0 * std::f64::consts::PI)) < std::f64::consts::PI { 1.0 } else { -1.0 };
+        let sq = |t: f64| {
+            if (t % (2.0 * std::f64::consts::PI)) < std::f64::consts::PI {
+                1.0
+            } else {
+                -1.0
+            }
+        };
         let approx = fourier_truncate(sq, 2.0 * std::f64::consts::PI, 10, 1000);
         // More terms should give better approximation at midpoints (away from discontinuity)
         let t = std::f64::consts::PI / 2.0;
         let got = approx.eval(t);
-        assert!(
-            approx_eq(got, 1.0, 0.1),
-            "square wave at π/2: got {got}"
-        );
+        assert!(approx_eq(got, 1.0, 0.1), "square wave at π/2: got {got}");
     }
 
     #[test]

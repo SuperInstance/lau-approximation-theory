@@ -14,7 +14,7 @@ where
     F: Fn(f64) -> f64,
 {
     let n = degree + 1; // number of polynomial coefficients
-    let n2 = n + 1;     // number of reference points
+    let n2 = n + 1; // number of reference points
 
     // Initialize reference points using Chebyshev nodes mapped to [a, b]
     let mut ref_points: Vec<f64> = chebyshev_nodes(n2)

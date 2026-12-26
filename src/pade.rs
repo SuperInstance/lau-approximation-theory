@@ -166,9 +166,7 @@ mod tests {
     #[test]
     fn test_pade_exp() {
         // Taylor coefficients of e^x: [1, 1, 1/2, 1/6, 1/24, ...]
-        let taylor: Vec<f64> = (0..7)
-            .map(|k| 1.0 / factorial(k) as f64)
-            .collect();
+        let taylor: Vec<f64> = (0..7).map(|k| 1.0 / factorial(k) as f64).collect();
         // [3/3] Padé of e^x
         let pade = pade_approximant(&taylor, 3, 3);
         for x in [-1.0_f64, -0.5, 0.0, 0.5, 1.0] {

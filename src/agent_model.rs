@@ -18,23 +18,13 @@ pub struct AgentBehaviorModel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApproximationMethod {
     /// Polynomial fit of given degree.
-    Polynomial {
-        fit: PolynomialFit,
-    },
+    Polynomial { fit: PolynomialFit },
     /// Cubic spline interpolation.
-    Spline {
-        spline: CubicSpline,
-    },
+    Spline { spline: CubicSpline },
     /// Piecewise linear interpolation.
-    PiecewiseLinear {
-        xs: Vec<f64>,
-        ys: Vec<f64>,
-    },
+    PiecewiseLinear { xs: Vec<f64>, ys: Vec<f64> },
     /// Moving average smoothing.
-    MovingAverage {
-        window: usize,
-        data: Vec<f64>,
-    },
+    MovingAverage { window: usize, data: Vec<f64> },
 }
 
 impl AgentBehaviorModel {
@@ -48,7 +38,12 @@ impl AgentBehaviorModel {
     }
 
     /// Create a cubic spline model for agent behavior.
-    pub fn spline(agent_id: &str, times: &[f64], values: &[f64], boundary: &SplineBoundary) -> Self {
+    pub fn spline(
+        agent_id: &str,
+        times: &[f64],
+        values: &[f64],
+        boundary: &SplineBoundary,
+    ) -> Self {
         let spline = CubicSpline::new(times, values, boundary);
         AgentBehaviorModel {
             agent_id: agent_id.to_string(),
@@ -153,7 +148,11 @@ impl AgentBehaviorModel {
 }
 
 /// Compare multiple agent models and return their MAEs.
-pub fn compare_models(models: &[AgentBehaviorModel], times: &[f64], actual: &[f64]) -> Vec<(String, f64)> {
+pub fn compare_models(
+    models: &[AgentBehaviorModel],
+    times: &[f64],
+    actual: &[f64],
+) -> Vec<(String, f64)> {
     models
         .iter()
         .map(|m| (m.agent_id.clone(), m.mean_absolute_error(times, actual)))
@@ -235,7 +234,10 @@ mod tests {
         let results = compare_models(&[m1, m2], &times, &actual);
         assert_eq!(results.len(), 2);
         // Quadratic should be better (lower MAE) than linear for x^2
-        assert!(results[1].1 < results[0].1, "quad MAE should be < linear MAE");
+        assert!(
+            results[1].1 < results[0].1,
+            "quad MAE should be < linear MAE"
+        );
     }
 
     #[test]

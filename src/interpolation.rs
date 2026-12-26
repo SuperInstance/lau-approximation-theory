@@ -87,11 +87,13 @@ impl NewtonTable {
         let n = self.xs.len();
         // Recompute: add the point and rebuild
         let mut xs = self.xs.clone();
-        let mut ys: Vec<f64> = (0..n).map(|i| {
-            // Recover ys from the table: y_i = lagrange eval at x_i
-            // Simpler: just store ys alongside. For now, rebuild.
-            self.eval(self.xs[i])
-        }).collect();
+        let mut ys: Vec<f64> = (0..n)
+            .map(|i| {
+                // Recover ys from the table: y_i = lagrange eval at x_i
+                // Simpler: just store ys alongside. For now, rebuild.
+                self.eval(self.xs[i])
+            })
+            .collect();
         xs.push(x);
         ys.push(y);
         *self = Self::build(&xs, &ys);

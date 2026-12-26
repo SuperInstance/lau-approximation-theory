@@ -15,7 +15,9 @@ pub fn runge_error_estimate(n: usize) -> f64 {
         let x = -1.0_f64 + 2.0_f64 * k as f64 / grid as f64;
         let interp = crate::interpolation::lagrange(&xs, &ys, x);
         let err = (runge(x) - interp).abs();
-        if err > max_err { max_err = err; }
+        if err > max_err {
+            max_err = err;
+        }
     }
     max_err
 }
@@ -33,7 +35,9 @@ pub fn runge_error_chebyshev(n: usize) -> f64 {
         let x = -1.0_f64 + 2.0_f64 * k as f64 / grid as f64;
         let interp = crate::interpolation::lagrange(&xs, &ys, x);
         let err = (runge(x) - interp).abs();
-        if err > max_err { max_err = err; }
+        if err > max_err {
+            max_err = err;
+        }
     }
     max_err
 }
@@ -62,7 +66,9 @@ pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
             }
             sum += li.abs();
         }
-        if sum > lambda_max { lambda_max = sum; }
+        if sum > lambda_max {
+            lambda_max = sum;
+        }
     }
 
     lambda_max

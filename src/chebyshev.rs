@@ -131,10 +131,7 @@ mod tests {
         for n in 0..=10 {
             for x in [-1.0, -0.5, 0.0, 0.5, 1.0] {
                 let val = basis.eval(n, x);
-                assert!(
-                    val.abs() <= 1.0 + 1e-10,
-                    "|T_{n}({x})| = {val} > 1"
-                );
+                assert!(val.abs() <= 1.0 + 1e-10, "|T_{n}({x})| = {val} > 1");
             }
         }
     }
@@ -144,7 +141,10 @@ mod tests {
         let nodes = chebyshev_nodes(5);
         assert_eq!(nodes.len(), 5);
         for &x in &nodes {
-            assert!(x >= -1.0 - 1e-10 && x <= 1.0 + 1e-10, "node {x} out of [-1,1]");
+            assert!(
+                x >= -1.0 - 1e-10 && x <= 1.0 + 1e-10,
+                "node {x} out of [-1,1]"
+            );
         }
     }
 
@@ -154,10 +154,7 @@ mod tests {
         let roots = chebyshev_roots(6);
         for &x in &roots {
             let val = basis.eval(6, x);
-            assert!(
-                val.abs() < 1e-10,
-                "T_6({x}) = {val}, expected ~0"
-            );
+            assert!(val.abs() < 1e-10, "T_6({x}) = {val}, expected ~0");
         }
     }
 
