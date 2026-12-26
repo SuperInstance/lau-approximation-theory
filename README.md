@@ -2,7 +2,7 @@
 
 A comprehensive approximation theory toolkit for Rust — polynomial interpolation, cubic splines, least-squares fitting, Chebyshev bases, Padé approximants, the Remez exchange algorithm, Fourier series truncation, error-bound analysis (Runge phenomenon, Lebesgue constants), and applied agent-behavior modeling.
 
-> **62 tests** · depends on `nalgebra` + `serde`
+> **70 tests** · depends on `nalgebra` + `serde`
 
 ---
 
@@ -12,7 +12,7 @@ This crate implements the core algorithms of classical approximation theory as p
 
 - **Interpolation**: Lagrange and Newton divided-difference polynomials that pass exactly through data points.
 - **Splines**: Cubic spline interpolation with natural or clamped boundary conditions, solved via the Thomas algorithm for the tridiagonal system.
-- **Least Squares**: Linear regression and polynomial least-squares (Vandermonde matrix → normal equations solved with LU decomposition), including R² goodness-of-fit.
+- **Least Squares**: Linear regression and polynomial least-squares (column-scaled Vandermonde matrix solved by QR), including R² goodness-of-fit.
 - **Chebyshev Bases**: Evaluation of Chebyshev polynomials T_n(x), their derivatives, nodes (roots), and extrema.
 - **Remez Algorithm**: The exchange algorithm for minimax (best-uniform) polynomial approximation — iteratively solves the alternation system.
 - **Fourier Approximation**: Truncated Fourier series via numerical integration of a0, an, bn coefficients.
@@ -205,7 +205,7 @@ Ok(())
 | `AgentBehaviorModel::predict(t)` | Predict value at time t |
 | `AgentBehaviorModel::mean_absolute_error(times, actual)` | MAE on test data |
 | `AgentBehaviorModel::rmse(times, actual)` | RMSE on test data |
-| `compare_models(models, times, actual)` | Rank models by MAE |
+| `compare_models(models, times, actual)` | MAE of each model, in the order given |
 
 ---
 
@@ -226,7 +226,7 @@ On each interval [x_i, x_{i+1}], the spline is S_i(x) = a_i + b_i·(x-x_i) + c_i
 
 ### Least Squares
 
-Builds the Vandermonde matrix A where A_{ij} = x_i^j and solves the **normal equations** A^T A c = A^T b using `nalgebra`'s LU decomposition. The `PolynomialFit` struct stores coefficients and provides eval and R².
+Builds the Vandermonde matrix A where A_{ij} = x_i^j, scales its columns, and solves A c ≈ b with `nalgebra`'s **QR** decomposition. The `PolynomialFit` struct stores coefficients and provides eval and R².
 
 ### Chebyshev Polynomials
 
@@ -234,11 +234,11 @@ Uses the three-term recurrence T_0=1, T_1=x, T_{n+1} = 2x·T_n - T_{n-1}. Deriva
 
 ### Remez (Exchange) Algorithm
 
-1. Initialize reference points from Chebyshev nodes mapped to [a, b].
+1. Start from n+2 spread reference points, including both ends.
 2. Solve the alternation system: for each reference point x_j, impose P(x_j) + (-1)^j·h = f(x_j).
-3. Find error extrema on a dense grid.
+3. Find error extrema on a dense grid, searching between grid points around each peak.
 4. Select n+2 alternating-sign extrema as new reference points.
-5. Repeat for `max_iter` iterations.
+5. Repeat until the error is level, at most `max_iter` times; otherwise return `NotConverged`.
 
 Returns the polynomial coefficients and the equioscillation error bound.
 

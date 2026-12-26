@@ -83,3 +83,43 @@ fn added_points_keep_the_table_exact() {
     assert!((t.eval(5.0) - 25.0).abs() < 1e-9);
     assert!(t.add_point(3.0, 1.0).is_err());
 }
+
+#[test]
+fn lebesgue_constant_of_chebyshev_nodes_covers_the_whole_interval() {
+    use lau_approximation_theory::error_bounds::lebesgue_constant_chebyshev;
+    // Over [-1, 1] the largest value is at the ends: sqrt 2 for two nodes, 5/3 for three.
+    assert!((lebesgue_constant_chebyshev(2) - 2.0_f64.sqrt()).abs() < 1e-12);
+    assert!((lebesgue_constant_chebyshev(3) - 5.0 / 3.0).abs() < 1e-12);
+    // (1/n) * sum of cot((2k-1) pi / 4n), the closed form for these nodes.
+    for n in [5_u32, 10, 20] {
+        let exact: f64 = (1..=n)
+            .map(|k| f64::from(2 * k - 1) * std::f64::consts::PI / f64::from(4 * n))
+            .map(|a| 1.0 / a.tan())
+            .sum::<f64>()
+            / f64::from(n);
+        let got = lebesgue_constant_chebyshev(n as usize);
+        assert!((got - exact).abs() < 1e-9, "n={n}: {got} {exact}");
+    }
+}
+
+#[test]
+fn remez_sees_a_cusp_between_grid_points() {
+    for (p, degree) in [(0.038_143, 6), (-0.355_083, 8), (0.173_46, 0)] {
+        let f = move |x: f64| (x - p).abs().sqrt();
+        let (c, err) = remez(f, degree, -1.0, 1.0, 200).unwrap();
+        // The cusp itself is where a sampled grid misses the peak.
+        let true_error = max_error(&c, f, -1.0, 1.0).max((f(p) - poly(&c, p)).abs());
+        assert!(
+            true_error <= err * (1.0 + 1e-5),
+            "{degree}: {err} {true_error}"
+        );
+    }
+}
+
+#[test]
+fn line_fit_survives_very_large_and_very_small_xs() {
+    for s in [1e200, 1e-200] {
+        let (a, b) = linear_least_squares(&[s, 2.0 * s, 3.0 * s], &[1.0, 2.0, 3.0]);
+        assert!(a.abs() < 1e-9 && (b * s - 1.0).abs() < 1e-9, "{a} {b}");
+    }
+}

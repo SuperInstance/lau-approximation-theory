@@ -13,13 +13,15 @@ pub fn linear_least_squares(xs: &[f64], ys: &[f64]) -> (f64, f64) {
     let n = xs.len() as f64;
     let mean_x = xs.iter().sum::<f64>() / n;
     let mean_y = ys.iter().sum::<f64>() / n;
-    let sxx: f64 = xs.iter().map(|x| (x - mean_x).powi(2)).sum();
+    // Scaled so that squares of very large or small xs stay in range.
+    let scale = xs.iter().fold(0.0_f64, |m, x| m.max((x - mean_x).abs()));
+    let sxx: f64 = xs.iter().map(|x| ((x - mean_x) / scale).powi(2)).sum();
     let sxy: f64 = xs
         .iter()
         .zip(ys)
-        .map(|(x, y)| (x - mean_x) * (y - mean_y))
+        .map(|(x, y)| (x - mean_x) / scale * (y - mean_y))
         .sum();
-    let b = sxy / sxx;
+    let b = sxy / sxx / scale;
     (mean_y - b * mean_x, b)
 }
 

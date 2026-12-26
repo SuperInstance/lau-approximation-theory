@@ -48,8 +48,16 @@ pub fn runge_error_chebyshev(n: usize) -> f64 {
     max_err
 }
 
-/// Compute the Lebesgue constant for a given set of interpolation nodes.
+/// Compute the Lebesgue constant for a given set of interpolation nodes, over
+/// the interval from the smallest node to the largest.
 pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
+    let a = nodes.iter().cloned().fold(f64::INFINITY, f64::min);
+    let b = nodes.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    lebesgue_over(nodes, a, b, n_samples)
+}
+
+/// The largest sum of |basis polynomials| sampled on `[a, b]`.
+fn lebesgue_over(nodes: &[f64], a: f64, b: f64, n_samples: usize) -> f64 {
     let n = nodes.len();
     // NaN ("not known") for no nodes, repeated nodes, no samples or too much work.
     let work = n_samples
@@ -63,9 +71,6 @@ pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
     {
         return f64::NAN;
     }
-    let a = nodes.iter().cloned().fold(f64::INFINITY, f64::min);
-    let b = nodes.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-
     let mut lambda_max: f64 = 0.0;
 
     for k in 0..=n_samples {
@@ -106,8 +111,9 @@ pub fn lebesgue_constant_chebyshev(n: usize) -> f64 {
     if n > 1000 {
         return f64::NAN;
     }
+    // These nodes do not reach the ends of [-1, 1], where the maximum is.
     let nodes = crate::chebyshev::chebyshev_nodes(n);
-    lebesgue_constant(&nodes, 1000)
+    lebesgue_over(&nodes, -1.0, 1.0, 1000)
 }
 
 #[cfg(test)]
