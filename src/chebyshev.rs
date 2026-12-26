@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Largest degree or node count accepted; beyond it the answer is NaN or empty.
+const LIMIT: usize = 1_000_000;
+
 /// Chebyshev polynomial basis of the first kind.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChebyshevBasis {
@@ -17,6 +20,9 @@ impl ChebyshevBasis {
 
     /// Evaluate T_n(x) using the recurrence T_0=1, T_1=x, T_{n+1}=2x*T_n - T_{n-1}.
     pub fn eval(&self, n: usize, x: f64) -> f64 {
+        if n > LIMIT {
+            return f64::NAN;
+        }
         if n == 0 {
             return 1.0;
         }
@@ -36,10 +42,11 @@ impl ChebyshevBasis {
     /// Evaluate all T_0..=T_n at x. Returns vector of length n+1.
     pub fn eval_all(&self, x: f64) -> Vec<f64> {
         let n = self.max_degree;
-        let mut vals = Vec::with_capacity(n + 1);
-        if n >= 0 {
-            vals.push(1.0);
+        if n > LIMIT {
+            return Vec::new();
         }
+        let mut vals = Vec::with_capacity(n + 1);
+        vals.push(1.0);
         if n >= 1 {
             vals.push(x);
         }
@@ -57,17 +64,23 @@ impl ChebyshevBasis {
         if n == 0 {
             return 0.0;
         }
-        if n == 1 {
-            return 1.0;
+        if n > LIMIT {
+            return f64::NAN;
         }
-        // Use sin formulation
-        let theta = x.acos();
-        n as f64 * (n as f64 * theta).sin() / theta.sin().max(1e-15)
+        // T_n' = n U_{n-1}, with U from its own recurrence: exact at x = 1 too.
+        let (mut before, mut u) = (0.0, 1.0);
+        for _ in 1..n {
+            (before, u) = (u, 2.0 * x * u - before);
+        }
+        n as f64 * u
     }
 }
 
 /// Chebyshev nodes of the first kind: x_k = cos((2k+1)π / (2n)), k=0..n-1.
 pub fn chebyshev_nodes(n: usize) -> Vec<f64> {
+    if n > LIMIT {
+        return Vec::new();
+    }
     (0..n)
         .map(|k| ((2 * k + 1) as f64 * std::f64::consts::PI / (2 * n) as f64).cos())
         .collect()
@@ -80,6 +93,9 @@ pub fn chebyshev_roots(n: usize) -> Vec<f64> {
 
 /// Chebyshev extrema (nodes of the second kind): cos(kπ/n), k=0..n.
 pub fn chebyshev_extrema(n: usize) -> Vec<f64> {
+    if n == 0 || n > LIMIT {
+        return Vec::new();
+    }
     (0..=n)
         .map(|k| (k as f64 * std::f64::consts::PI / n as f64).cos())
         .collect()
@@ -142,7 +158,7 @@ mod tests {
         assert_eq!(nodes.len(), 5);
         for &x in &nodes {
             assert!(
-                x >= -1.0 - 1e-10 && x <= 1.0 + 1e-10,
+                (-1.0 - 1e-10..=1.0 + 1e-10).contains(&x),
                 "node {x} out of [-1,1]"
             );
         }

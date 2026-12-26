@@ -1,31 +1,28 @@
 //! Least squares approximation: linear and polynomial.
 
+use crate::{check_pairs, ApproxError};
 use nalgebra::{DMatrix, DVector};
 use serde::{Deserialize, Serialize};
 
 /// Linear least squares: fit y = a + b*x to data.
 /// Returns (intercept, slope).
 pub fn linear_least_squares(xs: &[f64], ys: &[f64]) -> (f64, f64) {
-    assert_eq!(xs.len(), ys.len());
-    let n = xs.len() as f64;
-    let sum_x: f64 = xs.iter().sum();
-    let sum_y: f64 = ys.iter().sum();
-    let sum_xx: f64 = xs.iter().map(|x| x * x).sum();
-    let sum_xy: f64 = xs.iter().zip(ys.iter()).map(|(x, y)| x * y).sum();
-
-    let denom = n * sum_xx - sum_x * sum_x;
-    if denom.abs() < 1e-15 {
-        // All x are the same
-        return (sum_y / n, 0.0);
+    if check_pairs(xs, ys).is_err() || xs.iter().all(|&x| x == xs[0]) {
+        return (f64::NAN, f64::NAN);
     }
-
-    let b = (n * sum_xy - sum_x * sum_y) / denom;
-    let a = (sum_y - b * sum_x) / n;
-    (a, b)
+    let n = xs.len() as f64;
+    let mean_x = xs.iter().sum::<f64>() / n;
+    let mean_y = ys.iter().sum::<f64>() / n;
+    let sxx: f64 = xs.iter().map(|x| (x - mean_x).powi(2)).sum();
+    let sxy: f64 = xs
+        .iter()
+        .zip(ys)
+        .map(|(x, y)| (x - mean_x) * (y - mean_y))
+        .sum();
+    let b = sxy / sxx;
+    (mean_y - b * mean_x, b)
 }
 
-/// Polynomial least squares: fit y = c0 + c1*x + c2*x^2 + ... + c_degree*x^degree.
-/// Returns coefficients [c0, c1, ..., c_degree].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolynomialFit {
     /// Coefficients [c0, c1, ..., c_degree].
@@ -35,38 +32,36 @@ pub struct PolynomialFit {
 }
 
 impl PolynomialFit {
-    /// Fit a polynomial of given degree to data using least squares.
-    pub fn fit(xs: &[f64], ys: &[f64], degree: usize) -> Self {
-        assert_eq!(xs.len(), ys.len());
-        let n = xs.len();
-        let m = degree + 1;
-
-        // Build Vandermonde-like matrix A where A[i][j] = xs[i]^j
-        let mut a_data = vec![0.0; n * m];
-        for i in 0..n {
-            let mut val = 1.0;
-            for j in 0..m {
-                a_data[i * m + j] = val;
-                val *= xs[i];
-            }
+    /// Needs at least `degree + 1` distinct xs; degree at most 50.
+    pub fn fit(xs: &[f64], ys: &[f64], degree: usize) -> Result<Self, ApproxError> {
+        check_pairs(xs, ys)?;
+        if degree > 50 || xs.len() <= degree {
+            return Err(ApproxError::BadInput("need more points than the degree"));
         }
-
-        let a = DMatrix::from_row_slice(n, m, &a_data);
-        let b = DVector::from_row_slice(ys);
-
-        // Solve normal equations: A^T A x = A^T b
-        let ata = &a.transpose() * &a;
-        let atb = &a.transpose() * &b;
-
-        let coeffs_vec = ata
-            .lu()
-            .solve(&atb)
-            .expect("Least squares system is singular");
-
-        PolynomialFit {
-            coeffs: coeffs_vec.iter().copied().collect(),
-            degree,
+        let (n, m) = (xs.len(), degree + 1);
+        let mut a = DMatrix::from_fn(n, m, |i, j| xs[i].powi(j as i32));
+        // Scale each column to unit length, then solve by QR.
+        let norms: Vec<f64> = (0..m).map(|j| a.column(j).norm()).collect();
+        if norms.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
+            return Err(ApproxError::Singular);
         }
+        for (j, norm) in norms.iter().enumerate() {
+            a.column_mut(j).unscale_mut(*norm);
+        }
+        let qr = a.qr();
+        let r = qr.r();
+        if (0..m).any(|j| r[(j, j)].abs() <= 1e-12) {
+            return Err(ApproxError::Singular);
+        }
+        let qtb = qr.q().transpose() * DVector::from_row_slice(ys);
+        let solved = r
+            .solve_upper_triangular(&qtb)
+            .ok_or(ApproxError::Singular)?;
+        let coeffs: Vec<f64> = solved.iter().zip(&norms).map(|(c, s)| c / s).collect();
+        if coeffs.iter().any(|c| !c.is_finite()) {
+            return Err(ApproxError::Singular);
+        }
+        Ok(PolynomialFit { coeffs, degree })
     }
 
     /// Evaluate the fitted polynomial at x.
@@ -82,6 +77,9 @@ impl PolynomialFit {
 
     /// R² (coefficient of determination) on given data.
     pub fn r_squared(&self, xs: &[f64], ys: &[f64]) -> f64 {
+        if check_pairs(xs, ys).is_err() {
+            return f64::NAN;
+        }
         let mean_y: f64 = ys.iter().sum::<f64>() / ys.len() as f64;
         let mut ss_tot = 0.0;
         let mut ss_res = 0.0;
@@ -90,16 +88,25 @@ impl PolynomialFit {
             ss_res += (ys[i] - pred).powi(2);
             ss_tot += (ys[i] - mean_y).powi(2);
         }
-        if ss_tot < 1e-15 {
-            return 1.0;
+        if ss_tot == 0.0 {
+            // Constant data: 1 for an exact fit, otherwise not defined.
+            return if ss_res <= 1e-24 * mean_y * mean_y {
+                1.0
+            } else {
+                f64::NAN
+            };
         }
         1.0 - ss_res / ss_tot
     }
 }
 
 /// Convenience: polynomial least squares returning coefficients.
-pub fn polynomial_least_squares(xs: &[f64], ys: &[f64], degree: usize) -> Vec<f64> {
-    PolynomialFit::fit(xs, ys, degree).coeffs
+pub fn polynomial_least_squares(
+    xs: &[f64],
+    ys: &[f64],
+    degree: usize,
+) -> Result<Vec<f64>, ApproxError> {
+    Ok(PolynomialFit::fit(xs, ys, degree)?.coeffs)
 }
 
 #[cfg(test)]
@@ -132,7 +139,7 @@ mod tests {
     fn test_polynomial_linear() {
         let xs = vec![0.0, 1.0, 2.0, 3.0];
         let ys: Vec<f64> = xs.iter().map(|x| 3.0 * x + 2.0).collect();
-        let fit = PolynomialFit::fit(&xs, &ys, 1);
+        let fit = PolynomialFit::fit(&xs, &ys, 1).unwrap();
         assert!(approx_eq(fit.coeffs[0], 2.0, 1e-10));
         assert!(approx_eq(fit.coeffs[1], 3.0, 1e-10));
     }
@@ -141,7 +148,7 @@ mod tests {
     fn test_polynomial_quadratic() {
         let xs: Vec<f64> = (0..=10).map(|i| i as f64).collect();
         let ys: Vec<f64> = xs.iter().map(|x| x * x - 2.0 * x + 1.0).collect();
-        let fit = PolynomialFit::fit(&xs, &ys, 2);
+        let fit = PolynomialFit::fit(&xs, &ys, 2).unwrap();
         assert!(approx_eq(fit.coeffs[0], 1.0, 1e-8), "c0={}", fit.coeffs[0]);
         assert!(approx_eq(fit.coeffs[1], -2.0, 1e-8), "c1={}", fit.coeffs[1]);
         assert!(approx_eq(fit.coeffs[2], 1.0, 1e-8), "c2={}", fit.coeffs[2]);
@@ -151,7 +158,7 @@ mod tests {
     fn test_polynomial_r_squared() {
         let xs: Vec<f64> = (0..=10).map(|i| i as f64).collect();
         let ys: Vec<f64> = xs.iter().map(|x| x * x).collect();
-        let fit = PolynomialFit::fit(&xs, &ys, 2);
+        let fit = PolynomialFit::fit(&xs, &ys, 2).unwrap();
         let r2 = fit.r_squared(&xs, &ys);
         assert!(approx_eq(r2, 1.0, 1e-10), "R² = {r2}");
     }
@@ -161,7 +168,7 @@ mod tests {
         // Degree = n-1 should interpolate exactly
         let xs = vec![0.0, 1.0, 2.0, 3.0];
         let ys = vec![1.0, 0.5, 2.0, 0.0];
-        let fit = PolynomialFit::fit(&xs, &ys, 3);
+        let fit = PolynomialFit::fit(&xs, &ys, 3).unwrap();
         for i in 0..xs.len() {
             assert!(
                 approx_eq(fit.eval(xs[i]), ys[i], 1e-8),
@@ -176,7 +183,7 @@ mod tests {
     fn test_constant_fit() {
         let xs = vec![0.0, 1.0, 2.0];
         let ys = vec![5.0, 5.0, 5.0];
-        let fit = PolynomialFit::fit(&xs, &ys, 0);
+        let fit = PolynomialFit::fit(&xs, &ys, 0).unwrap();
         assert!(approx_eq(fit.coeffs[0], 5.0, 1e-10));
     }
 }

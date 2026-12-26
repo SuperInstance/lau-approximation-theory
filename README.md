@@ -49,7 +49,7 @@ Or, if published:
 
 ```toml
 [dependencies]
-lau-approximation-theory = "0.1"
+lau-approximation-theory = "0.2"
 ```
 
 Dependencies: `nalgebra` (linear algebra), `serde` (serialization).
@@ -64,6 +64,7 @@ use lau_approximation_theory::{
     error_bounds, agent_model,
 };
 
+fn main() -> Result<(), lau_approximation_theory::ApproxError> {
 // --- Lagrange interpolation ---
 let xs = vec![0.0, 1.0, 2.0];
 let ys = vec![0.0, 1.0, 4.0]; // y = x²
@@ -71,7 +72,7 @@ let val = interpolation::lagrange(&xs, &ys, 1.5);
 assert!((val - 2.25).abs() < 1e-10);
 
 // --- Newton divided differences ---
-let table = interpolation::NewtonTable::build(&xs, &ys);
+let table = interpolation::NewtonTable::build(&xs, &ys)?;
 assert!((table.eval(3.0) - 9.0).abs() < 1e-10);
 
 // --- Cubic spline (natural) ---
@@ -79,7 +80,7 @@ let spline = spline::CubicSpline::new(
     &[0.0, 1.0, 2.0, 3.0],
     &[0.0, 1.0, 4.0, 9.0],
     &spline::SplineBoundary::Natural,
-);
+)?;
 let mid = spline.eval(1.5); // close to 2.25
 
 // --- Least squares (polynomial degree 2) ---
@@ -87,28 +88,30 @@ let fit = least_squares::PolynomialFit::fit(
     &[0.0, 1.0, 2.0, 3.0],
     &[1.0, 2.0, 5.0, 10.0], // y = x² + 1
     2,
-);
+)?;
 let r2 = fit.r_squared(&[0.0, 1.0, 2.0, 3.0], &[1.0, 2.0, 5.0, 10.0]);
 
 // --- Chebyshev nodes ---
 let nodes = chebyshev::chebyshev_nodes(6); // 6 roots of T_6 on [-1, 1]
 
 // --- Remez (minimax degree-1 approximation of x² on [0, 1]) ---
-let (coeffs, max_err) = remez::remez(|x| x * x, 1, 0.0, 1.0, 30);
+let (coeffs, max_err) = remez::remez(|x| x * x, 1, 0.0, 1.0, 30)?;
 
 // --- Padé [2/2] of e^x ---
 let taylor: Vec<f64> = (0..5).map(|k| 1.0 / (1..=k).product::<u64>() as f64).collect();
-let approx = pade::pade_approximant(&taylor, 2, 2);
+let approx = pade::pade_approximant(&taylor, 2, 2)?;
 let e1 = approx.eval(1.0); // ≈ 2.718...
 
 // --- Fourier truncation ---
-let fapprox = fourier::fourier_truncate(|t| t.sin(), 2.0 * std::f64::consts::PI, 5, 200);
+let fapprox = fourier::fourier_truncate(|t| t.sin(), 2.0 * std::f64::consts::PI, 5, 200)?;
 
 // --- Agent behavior model ---
 let model = agent_model::AgentBehaviorModel::polynomial(
     "agent-42", &[0.0, 1.0, 2.0, 3.0], &[0.0, 2.0, 4.0, 6.0], 1,
-);
+)?;
 let pred = model.predict(2.5); // ≈ 5.0
+Ok(())
+}
 ```
 
 ---

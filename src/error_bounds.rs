@@ -2,6 +2,9 @@
 
 /// Estimate the Runge phenomenon error for equispaced interpolation on [-1, 1].
 pub fn runge_error_estimate(n: usize) -> f64 {
+    if n == 0 || n > 1000 {
+        return f64::NAN;
+    }
     let runge = |x: f64| 1.0 / (1.0 + 25.0 * x * x);
 
     let xs: Vec<f64> = (0..n)
@@ -24,6 +27,9 @@ pub fn runge_error_estimate(n: usize) -> f64 {
 
 /// Estimate the Runge error using Chebyshev nodes (should be much smaller).
 pub fn runge_error_chebyshev(n: usize) -> f64 {
+    if n == 0 || n > 1000 {
+        return f64::NAN;
+    }
     let runge = |x: f64| 1.0 / (1.0 + 25.0 * x * x);
 
     let xs = crate::chebyshev::chebyshev_nodes(n);
@@ -45,6 +51,18 @@ pub fn runge_error_chebyshev(n: usize) -> f64 {
 /// Compute the Lebesgue constant for a given set of interpolation nodes.
 pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
     let n = nodes.len();
+    // NaN ("not known") for no nodes, repeated nodes, no samples or too much work.
+    let work = n_samples
+        .saturating_add(1)
+        .saturating_mul(n.saturating_mul(n));
+    if n == 0
+        || n_samples == 0
+        || work > 2_000_000_000
+        || nodes.iter().any(|x| !x.is_finite())
+        || !crate::distinct(nodes)
+    {
+        return f64::NAN;
+    }
     let a = nodes.iter().cloned().fold(f64::INFINITY, f64::min);
     let b = nodes.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
 
@@ -59,9 +77,7 @@ pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
             for j in 0..n {
                 if j != i {
                     let denom = nodes[i] - nodes[j];
-                    if denom.abs() > 1e-15 {
-                        li *= (x - nodes[j]) / denom;
-                    }
+                    li *= (x - nodes[j]) / denom;
                 }
             }
             sum += li.abs();
@@ -76,6 +92,9 @@ pub fn lebesgue_constant(nodes: &[f64], n_samples: usize) -> f64 {
 
 /// Lebesgue constant for equispaced nodes on [-1, 1].
 pub fn lebesgue_constant_equispaced(n: usize) -> f64 {
+    if n > 1000 {
+        return f64::NAN;
+    }
     let nodes: Vec<f64> = (0..n)
         .map(|i| -1.0 + 2.0 * i as f64 / (n - 1).max(1) as f64)
         .collect();
@@ -84,6 +103,9 @@ pub fn lebesgue_constant_equispaced(n: usize) -> f64 {
 
 /// Lebesgue constant for Chebyshev nodes on [-1, 1].
 pub fn lebesgue_constant_chebyshev(n: usize) -> f64 {
+    if n > 1000 {
+        return f64::NAN;
+    }
     let nodes = crate::chebyshev::chebyshev_nodes(n);
     lebesgue_constant(&nodes, 1000)
 }
