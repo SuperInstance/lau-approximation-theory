@@ -18,8 +18,8 @@ pub enum SplineBoundary {
 pub struct CubicSpline {
     /// Knots (must be sorted).
     pub xs: Vec<f64>,
-    /// Coefficients: for interval [xs[i], xs[i+1]],
-    /// S_i(x) = a[i] + b[i]*(x-xs[i]) + c[i]*(x-xs[i])^2 + d[i]*(x-xs[i])^3
+    /// Coefficients: for interval [xs\[i\], xs[i+1]],
+    /// S_i(x) = a\[i\] + b\[i\]*(x-xs\[i\]) + c\[i\]*(x-xs\[i\])^2 + d\[i\]*(x-xs\[i\])^3
     pub a: Vec<f64>,
     pub b: Vec<f64>,
     pub c: Vec<f64>,

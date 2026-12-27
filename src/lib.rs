@@ -1,9 +1,5 @@
-//! # lau-approximation-theory
-//!
-//! Approximation theory toolkit: polynomial/spline interpolation, least squares,
-//! Chebyshev polynomials, Padé approximants, Remez algorithm basics, Fourier
-//! truncation, and error analysis — with applications to agent behavior modeling.
-
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 /// Why a construction failed. Evaluation functions that return `f64` give NaN
 /// ("not known") instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

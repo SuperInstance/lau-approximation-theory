@@ -1,6 +1,6 @@
 //! Error bounds: Runge phenomenon estimation, Lebesgue constant.
 
-/// Estimate the Runge phenomenon error for equispaced interpolation on [-1, 1].
+/// Estimate the Runge phenomenon error for equispaced interpolation on \[-1, 1\].
 pub fn runge_error_estimate(n: usize) -> f64 {
     if n == 0 || n > 1000 {
         return f64::NAN;
@@ -95,7 +95,7 @@ fn lebesgue_over(nodes: &[f64], a: f64, b: f64, n_samples: usize) -> f64 {
     lambda_max
 }
 
-/// Lebesgue constant for equispaced nodes on [-1, 1].
+/// Lebesgue constant for equispaced nodes on \[-1, 1\].
 pub fn lebesgue_constant_equispaced(n: usize) -> f64 {
     if n > 1000 {
         return f64::NAN;
@@ -106,7 +106,7 @@ pub fn lebesgue_constant_equispaced(n: usize) -> f64 {
     lebesgue_constant(&nodes, 1000)
 }
 
-/// Lebesgue constant for Chebyshev nodes on [-1, 1].
+/// Lebesgue constant for Chebyshev nodes on \[-1, 1\].
 pub fn lebesgue_constant_chebyshev(n: usize) -> f64 {
     if n > 1000 {
         return f64::NAN;

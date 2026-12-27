@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// A Padé approximant R(x) = P(x)/Q(x) where P is degree m and Q is degree n.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PadeApproximant {
-    /// Numerator coefficients [p0, p1, ..., p_m].
+    /// Numerator coefficients \[p0, p1, ..., p_m\].
     pub p: Vec<f64>,
     /// Denominator coefficients [q0=1, q1, ..., q_n].
     pub q: Vec<f64>,

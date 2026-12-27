@@ -27,7 +27,7 @@ pub fn linear_least_squares(xs: &[f64], ys: &[f64]) -> (f64, f64) {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolynomialFit {
-    /// Coefficients [c0, c1, ..., c_degree].
+    /// Coefficients \[c0, c1, ..., c_degree\].
     pub coeffs: Vec<f64>,
     /// Degree of the polynomial.
     pub degree: usize,

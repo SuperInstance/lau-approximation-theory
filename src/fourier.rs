@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 pub struct FourierApprox {
     /// Number of terms (2*N + 1 including a0).
     pub n_terms: usize,
-    /// Coefficients: [a0, a1, b1, a2, b2, ..., a_N, b_N].
+    /// Coefficients: \[a0, a1, b1, a2, b2, ..., a_N, b_N\].
     pub coeffs: Vec<f64>,
     /// Period (assumes function has period T).
     pub period: f64,
 }
 
 impl FourierApprox {
-    /// Compute truncated Fourier series of `f` on [0, T] with `n_terms` cosine+ sine pairs.
+    /// Compute truncated Fourier series of `f` on \[0, T\] with `n_terms` cosine+ sine pairs.
     /// Total coefficients: 2*n_terms + 1.
     pub fn fit<F>(f: F, period: f64, n_terms: usize, n_samples: usize) -> Result<Self, ApproxError>
     where
