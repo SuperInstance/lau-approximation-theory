@@ -25,7 +25,7 @@ checksum = "c8efb64bd706a16a1bdde310ae86b351e4d21550d98d056f22f8a7f7a2183fec"
 
 [[package]]
 name = "lau-approximation-theory"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "nalgebra",
  "serde",
